@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>When Windows ran out of UDP ports | Faris Aiman</title>
+<meta name="description" content="How I diagnosed intermittent DNS failures on Windows and traced them to an MSI Center process holding 16,319 UDP ports.">
+<meta name="author" content="Mohamad Faris Aiman">
+<link rel="canonical" href="https://faris-aiman.com/blog/windows-udp-port-exhaustion/">
+<meta property="og:type" content="article">
+<meta property="og:title" content="When Windows ran out of UDP ports">
+<meta property="og:description" content="DNS timed out while ping worked. A look at the Windows UDP port pool explained why.">
+<meta property="og:url" content="https://faris-aiman.com/blog/windows-udp-port-exhaustion/">
+<link rel="icon" href="../../favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="../../">Faris Aiman</a>
+  <nav aria-label="Main"><a href="../../#blog">Blog</a></nav>
+</header>
+<main>
+  <article class="post">
+    <header>
+      <h1>When Windows ran out of UDP ports</h1>
+      <p class="when">By Mohamad Faris Aiman</p>
+    </header>
+
+    <h2>The problem</h2>
+    <p>While working on a GNS3 lab, my Windows PC appeared to lose internet access. A lookup for <code>google.com</code> succeeded once, then subsequent lookups for Google and YouTube timed out. I could reproduce the DNS failure with GNS3 closed. What caught my attention was that I could still ping the router and the DNS resolver at <code>8.8.8.8</code>.</p>
+
+    <h2>Troubleshooting</h2>
+    <ol>
+      <li><strong>Check reachability by IP.</strong> The router and <code>8.8.8.8</code> each answered all five pings. The PC still had an IP path to the resolver.</li>
+      <li><strong>Compare UDP and TCP DNS.</strong> Ordinary lookups failed against both Google and Cloudflare. Forcing a lookup over TCP with <code>nslookup -vc google.com 8.8.8.8</code> returned an answer. Windows also reported a local socket error about insufficient buffer space or a full queue.</li>
+      <li><strong>Check who owns the UDP ports.</strong> I used <code>netstat -ano -p udp</code> to match endpoints to process IDs and <code>netsh int ipv4 show dynamicport udp</code> to check the range. <code>MSI.CentralServer.exe</code> was holding 16,319 ports in Windows’ dynamic IPv4 UDP range of 49,152–65,535. With 60 ports excluded, that left at most five before accounting for other processes.</li>
+    </ol>
+
+    <h2>The solution</h2>
+    <p>I stopped MSI Center Service and set its startup type to Disabled. I verified that <code>MSI.CentralServer.exe</code> exited and that ordinary DNS lookups for Google and YouTube worked again. That tied the DNS failure to the process holding the ports. The exact reason the process held so many sockets, and whether starting GNS3 contributed, remained open questions.</p>
+
+    <h2>Lesson learned</h2>
+    <p>For a typical UDP DNS query, Windows needs a temporary local source port even though the resolver always listens on destination port 53. If Windows cannot assign that source port, the query can fail before any packet reaches the network.</p>
+    <pre><code>Windows PC (temporary UDP source port)
+  → home router → DNS resolver (8.8.8.8:53)</code></pre>
+    <p>Ping uses ICMP, and DNS over TCP uses TCP ports. Both can work while the local UDP pool is exhausted. The next time DNS fails while ping succeeds, I’ll compare UDP and TCP lookups and check local socket ownership before changing resolvers.</p>
+    <p><a href="https://learn.microsoft.com/en-us/troubleshoot/windows-client/networking/tcp-ip-port-exhaustion-troubleshooting">Microsoft’s guide to port exhaustion</a></p>
+  </article>
+</main>
+<footer><p>© <span id="yr">2026</span> Mohamad Faris Aiman</p></footer>
+<script src="../../script.js"></script>
+</body>
+</html>
